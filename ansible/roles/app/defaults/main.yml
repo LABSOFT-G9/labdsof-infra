@@ -32,3 +32,8 @@ app_secrets:
   - oidc_plugin_secret # session-cookie key, exactly 32 characters
   - bmc_seed_synthetic # "true": synthetic accounts and buildings (dev only)
   - bmc_synthetic_user_password # synthetic accounts' password, 12+ characters (dev only)
+  - rabbitmq_admin_password # RabbitMQ's administrator `bmc-admin` (EN-02-02)
+  - issue_broker_password # broker user `issue`
+  - dispatch_broker_password # broker user `dispatch`
+  - notification_broker_password # broker user `notification`
+  - ai_triage_broker_password # broker user `ai-triage`
