@@ -2,7 +2,7 @@ name: CI
 
 # One workflow. Nothing changes AWS without a person approving it.
 #
-#   pull request:            lint -> plan dev, plan prod
+#   pull request:            lint -> plan dev, plan prod (Dependabot: lint only)
 #   main (after merge):      lint -> plan dev, plan prod -> apply dev -> apply prod
 #                            each apply waits for approval (Review deployments
 #                            on the run), and only runs if its plan has changes
@@ -112,9 +112,13 @@ jobs:
   plan:
     name: Plan ${{ matrix.env }}
     needs: lint
-    # Fork PRs get no secrets, so they stop at lint. stop/start need no plan.
+    # Fork PRs get no secrets, so they stop at lint. Dependabot's runs get only
+    # Dependabot secrets, and the AWS key is not one, so they stop at lint too;
+    # the merge to main plans the bump before anything is applied. stop/start
+    # need no plan.
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      github.actor != 'dependabot[bot]' &&
       inputs.action != 'stop' && inputs.action != 'start'
     runs-on: ubuntu-latest
     timeout-minutes: 20
