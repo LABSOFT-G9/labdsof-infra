@@ -24,6 +24,14 @@
     group: root
     mode: "0755"
 
+- name: Keep the synthetic accounts' secrets out of every environment but dev
+  ansible.builtin.assert:
+    that: bmc_environment == 'dev' or app_secrets | intersect(app_secrets_dev_only) | length == 0
+    fail_msg: >-
+      {{ app_secrets | intersect(app_secrets_dev_only) | join(', ') }} create the
+      synthetic test accounts and are for dev only, not {{ bmc_environment }}
+    quiet: true
+
 - name: Install the deploy configuration
   ansible.builtin.template:
     src: app.env.j2
