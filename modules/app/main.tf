@@ -236,6 +236,6 @@ resource "aws_instance" "app" {
     }
   }
 
-  # Role: Ansible finds the host by it (ansible/inventory).
+  # Role: Ansible finds the host by it (ansible/inventories/<env>).
   tags = { Name = "${var.name}-app", Role = "app" }
 }

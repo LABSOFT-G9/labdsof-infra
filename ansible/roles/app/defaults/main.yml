@@ -23,17 +23,28 @@ app_public_host: "{{ app_duckdns_domain }}.duckdns.org"
 # (keycloak_admin_password -> KEYCLOAK_ADMIN_PASSWORD). Create the parameter
 # before adding its name here, or the deploy stops.
 #
-# This list is dev's: only the dev inventory exists. The last two create the
-# synthetic test accounts (shared password) and must never reach production;
-# give prod its own list when its Ansible is added.
-app_secrets:
+# app_secrets is the list the deploy reads: the names every environment
+# needs, then the ones only its own inventory lists
+# (inventories/<env>/group_vars/app.yml; inventories/dev sets dev's).
+app_secrets_common:
   - keycloak_admin_password # Keycloak's bootstrap administrator
   - bmc_edge_client_secret # Keycloak client `bmc-edge` (Traefik's OIDC plugin)
   - oidc_plugin_secret # session-cookie key, exactly 32 characters
-  - bmc_seed_synthetic # "true": synthetic accounts and buildings (dev only)
-  - bmc_synthetic_user_password # synthetic accounts' password, 12+ characters (dev only)
   - rabbitmq_admin_password # RabbitMQ's administrator `bmc-admin` (EN-02-02)
   - issue_broker_password # broker user `issue`
   - dispatch_broker_password # broker user `dispatch`
   - notification_broker_password # broker user `notification`
   - ai_triage_broker_password # broker user `ai-triage`
+app_secrets_environment: []
+app_secrets: "{{ app_secrets_common + app_secrets_environment }}"
+
+# Names only dev may read; the role stops if another environment lists one.
+# The synthetic test accounts share one password, and Gemini's free tier may
+# use what it is sent, so it gets synthetic reports only (LABDSOF_G9A ADR-008).
+# Gemini's names are not in dev's list until their parameters exist.
+app_secrets_dev_only:
+  - bmc_seed_synthetic
+  - bmc_synthetic_user_password
+  - bmc_gemini_api_key
+  - bmc_gemini_model
+  - bmc_gemini_free_tier_verified

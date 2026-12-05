@@ -87,9 +87,9 @@ Needs, where you run it: AWS credentials, the Session Manager plugin, `ansible-c
 ssh-keygen -t ed25519 -f ~/.ssh/bmc_dev        # once; or point BMC_SSH_KEY at another key
 cd ansible
 ansible-galaxy collection install -r requirements.yml
-ansible-inventory -i inventory/dev.aws_ec2.yml --graph     # edge, app, monitoring, database
-ansible all -i inventory/dev.aws_ec2.yml -m ping
-ansible-playbook -i inventory/dev.aws_ec2.yml site.yml
+ansible-inventory -i inventories/dev --graph     # edge, app, monitoring, database
+ansible all -i inventories/dev -m ping
+ansible-playbook -i inventories/dev site.yml
 ```
 
 The same works for a plain shell (`ec2-user` on Amazon Linux, `ubuntu` on the database host):
@@ -142,14 +142,14 @@ Check on the host (SSM session): `systemctl list-timers bmc-duckdns-update.timer
 
 ### Application secrets
 
-Secrets the application's `compose.yaml` needs besides the database passwords (Keycloak's admin password and client secrets, EN-02-04) live in Parameter Store under `/bmc/<env>/app/secrets/<name>`. `bmc-app-deploy` reads the names listed in `app_secrets` (`ansible/roles/app/defaults/main.yml`) and writes each one into `deploy.env` as `<NAME>` (`keycloak_admin_password` → `KEYCLOAK_ADMIN_PASSWORD`), single-quoted so Compose takes it literally. Names are lower case; the variables the script already writes (`bmc_tag`, `bmc_public_host`, `db_host`, `*_db_password` …) are refused, and so is a value with a single quote or a line break. A listed name whose parameter does not exist stops the deploy. Dev lists the five that Keycloak and the edge sign-in need (EN-02-04): `keycloak_admin_password`, `bmc_edge_client_secret`, `oidc_plugin_secret` (exactly 32 characters), `bmc_seed_synthetic` (`true`: synthetic test accounts and buildings) and `bmc_synthetic_user_password` (12 characters or more). The last two are for dev only; production gets its own list. It also lists RabbitMQ's passwords (EN-02-02), each 16 to 128 characters of `A-Z a-z 0-9 . _ ~ + / = -`: `rabbitmq_admin_password` and one per service's broker user, `issue_broker_password`, `dispatch_broker_password`, `notification_broker_password` and `ai_triage_broker_password`. Keycloak reads its passwords and the client secret only on its first start, so changing them later needs an empty `keycloak` database. To add one:
+Secrets the application's `compose.yaml` needs besides the database passwords (Keycloak's admin password and client secrets, EN-02-04) live in Parameter Store under `/bmc/<env>/app/secrets/<name>`. `bmc-app-deploy` reads the names listed in `app_secrets` (`ansible/roles/app/defaults/main.yml`) and writes each one into `deploy.env` as `<NAME>` (`keycloak_admin_password` → `KEYCLOAK_ADMIN_PASSWORD`), single-quoted so Compose takes it literally. Names are lower case; the variables the script already writes (`bmc_tag`, `bmc_public_host`, `db_host`, `*_db_password` …) are refused, and so is a value with a single quote or a line break. A listed name whose parameter does not exist stops the deploy. The list has two parts. `app_secrets_common` holds what every environment needs: Keycloak and the edge sign-in (EN-02-04), `keycloak_admin_password`, `bmc_edge_client_secret` and `oidc_plugin_secret` (exactly 32 characters). `app_secrets_environment`, set by each environment's inventory (`ansible/inventories/<env>/group_vars/app.yml`), holds what only that environment reads. Dev's is `bmc_seed_synthetic` (`true`: synthetic test accounts and buildings) and `bmc_synthetic_user_password` (12 characters or more). `app_secrets_dev_only` lists those two and Gemini's three names (`bmc_gemini_api_key`, `bmc_gemini_model`, `bmc_gemini_free_tier_verified`: the free tier gets synthetic reports only). Each environment has its own inventory folder, so another environment never loads dev's `group_vars`; as an extra check, the `app` role stops if an environment other than dev lists one of those names. It also lists RabbitMQ's passwords (EN-02-02), each 16 to 128 characters of `A-Z a-z 0-9 . _ ~ + / = -`: `rabbitmq_admin_password` and one per service's broker user, `issue_broker_password`, `dispatch_broker_password`, `notification_broker_password` and `ai_triage_broker_password`. Keycloak reads its passwords and the client secret only on its first start, so changing them later needs an empty `keycloak` database. To add one:
 
 ```bash
 aws ssm put-parameter --type SecureString --name /bmc/dev/app/secrets/keycloak_admin_password \
   --value "$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)" --query Version
 ```
 
-then add its name to `app_secrets` in a PR and run Ansible before the deploy that needs it. The application host already may read `/bmc/<env>/app/*`: no IAM change.
+then add its name to `app_secrets_common`, or to the environment's `app_secrets_environment`, in a PR and run Ansible before the deploy that needs it. The application host already may read `/bmc/<env>/app/*`: no IAM change.
 
 `bmc-deploy-dev` can only run `AWS-RunShellScript` on instances tagged `Environment=dev` and `Role=app`, read its command results and list instances. Its access key is created by hand and stored only in the application repository's `dev` environment, never printed:
 

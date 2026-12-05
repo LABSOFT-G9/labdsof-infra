@@ -1,6 +1,9 @@
 ---
 # dev hosts, found by their EC2 tags (Terraform sets Project, Environment and
 # Role). Groups are named after the Role tag: edge, app, monitoring, database.
+# This folder is dev's inventory: its group_vars apply only to these hosts, and
+# another environment gets its own folder beside it (inventories/<env>), with
+# the same roles. The file name must end in aws_ec2.yml for the plugin.
 plugin: amazon.aws.aws_ec2
 regions:
   - eu-north-1
