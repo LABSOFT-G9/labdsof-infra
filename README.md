@@ -247,7 +247,7 @@ Everything is in one workflow, `.github/workflows/ci.yml`. Nothing changes in AW
 - **Plan** (job `plan`, one per environment, role `bmc-admin`): the plan is shown in the job summary and saved as an artifact for one day.
 - **Changes** (job `changes`, on `main`): lists the environments whose plan has changes, dev before prod.
 - **Apply** (job `apply`, one per listed environment, in the GitHub environment of the same name, role `bmc-admin`): waits for a required reviewer, then applies exactly the plan saved earlier in the same run; if the state changed in between, Terraform refuses and nothing changes. prod runs only after dev succeeded.
-- Pull requests from forks stop after lint (GitHub gives them no secrets).
+- Pull requests from forks stop after lint (GitHub gives them no secrets). So do Dependabot's: its runs get only Dependabot secrets, and the AWS key is deliberately not one. The merge to `main` then plans the bump, and nothing is applied without approval.
 - `ci-required` (lint and the plans) is the single check to require on `main`.
 - The bootstrap configuration is never applied by CI.
 - Not yet: the AMI build (`packer build`) in CI.
