@@ -6,10 +6,10 @@
 ansible_user: ec2-user
 ansible_ssh_private_key_file: "{{ lookup('ansible.builtin.env', 'BMC_SSH_KEY', default='~/.ssh/bmc_dev') }}"
 ansible_ssh_common_args: >-
-  -o ProxyCommand="{{ inventory_dir }}/../ssm-ssh-proxy.sh %h %r %p"
+  -o ProxyCommand="{{ inventory_dir }}/../../ssm-ssh-proxy.sh %h %r %p"
   -o IdentitiesOnly=yes
 
-# bmc_environment is each host's Environment tag (compose in the inventory).
+bmc_environment: dev
 aws_region: eu-north-1
 # Fixed address of the monitoring host (environments/dev/main.tf).
 monitoring_ip: 10.10.1.20

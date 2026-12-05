@@ -1,9 +1,7 @@
 ---
-# Dev's hosts (group from the Environment tag, inventory/dev.aws_ec2.yml).
 # Application secrets only dev reads, after the common ones in
 # roles/app/defaults/main.yml: the synthetic test accounts and buildings
-# (dev only; the role refuses them in any other environment). Only the app
-# role reads this list.
+# (dev only; the role refuses them in any other environment).
 app_secrets_environment:
   - bmc_seed_synthetic # "true": synthetic accounts and buildings
   - bmc_synthetic_user_password # synthetic accounts' password, 12+ characters

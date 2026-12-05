@@ -1,9 +1,9 @@
 ---
 # dev hosts, found by their EC2 tags (Terraform sets Project, Environment and
-# Role). Groups are named after the Role tag (edge, app, monitoring, database)
-# and after the Environment tag (env_dev), and each host's bmc_environment is
-# its Environment tag, so another environment's inventory beside this one
-# never gets dev's values.
+# Role). Groups are named after the Role tag: edge, app, monitoring, database.
+# This folder is dev's inventory: its group_vars apply only to these hosts, and
+# another environment gets its own folder beside it (inventories/<env>), with
+# the same roles. The file name must end in aws_ec2.yml for the plugin.
 plugin: amazon.aws.aws_ec2
 regions:
   - eu-north-1
@@ -17,9 +17,6 @@ keyed_groups:
   - key: tags.Role
     prefix: ""
     separator: ""
-  - key: tags.Environment
-    prefix: env
 compose:
   # SSH goes through Session Manager, which reaches a host by its instance ID.
   ansible_host: instance_id
-  bmc_environment: tags.Environment

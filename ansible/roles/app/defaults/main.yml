@@ -25,7 +25,7 @@ app_public_host: "{{ app_duckdns_domain }}.duckdns.org"
 #
 # app_secrets is the list the deploy reads: the names every environment
 # needs, then the ones only its own inventory lists
-# (inventory/group_vars/env_dev.yml sets dev's).
+# (inventories/<env>/group_vars/app.yml; inventories/dev sets dev's).
 app_secrets_common:
   - keycloak_admin_password # Keycloak's bootstrap administrator
   - bmc_edge_client_secret # Keycloak client `bmc-edge` (Traefik's OIDC plugin)

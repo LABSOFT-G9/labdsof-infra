@@ -1,7 +1,7 @@
 ---
 # Configures the running hosts of an environment, over SSH tunnelled through
-# SSM Session Manager (inventory/group_vars/all.yml):
-#   ansible-playbook -i inventory/dev.aws_ec2.yml site.yml
+# SSM Session Manager (inventories/dev/group_vars/all.yml):
+#   ansible-playbook -i inventories/dev site.yml
 # The database host is built as an image (database-image.yml); here it only
 # gets the agent.
 - name: Docker on the application and monitoring hosts
