@@ -25,7 +25,7 @@ app_public_host: "{{ app_duckdns_domain }}.duckdns.org"
 #
 # app_secrets is the list the deploy reads: the names every environment
 # needs, then the ones only its own inventory lists
-# (inventory/group_vars/app.yml sets dev's).
+# (inventory/group_vars/env_dev.yml sets dev's).
 app_secrets_common:
   - keycloak_admin_password # Keycloak's bootstrap administrator
   - bmc_edge_client_secret # Keycloak client `bmc-edge` (Traefik's OIDC plugin)
@@ -38,8 +38,13 @@ app_secrets_common:
 app_secrets_environment: []
 app_secrets: "{{ app_secrets_common + app_secrets_environment }}"
 
-# Names only dev may read: they create the synthetic test accounts, which share
-# one password. The role stops if another environment lists one.
+# Names only dev may read; the role stops if another environment lists one.
+# The synthetic test accounts share one password, and Gemini's free tier may
+# use what it is sent, so it gets synthetic reports only (LABDSOF_G9A ADR-008).
+# Gemini's names are not in dev's list until their parameters exist.
 app_secrets_dev_only:
   - bmc_seed_synthetic
   - bmc_synthetic_user_password
+  - bmc_gemini_api_key
+  - bmc_gemini_model
+  - bmc_gemini_free_tier_verified

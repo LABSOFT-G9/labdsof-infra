@@ -9,7 +9,7 @@ ansible_ssh_common_args: >-
   -o ProxyCommand="{{ inventory_dir }}/../ssm-ssh-proxy.sh %h %r %p"
   -o IdentitiesOnly=yes
 
-bmc_environment: dev
+# bmc_environment is each host's Environment tag (compose in the inventory).
 aws_region: eu-north-1
 # Fixed address of the monitoring host (environments/dev/main.tf).
 monitoring_ip: 10.10.1.20
