@@ -202,6 +202,6 @@ resource "aws_instance" "monitoring" {
     }
   }
 
-  # Role: Ansible finds the host by it (ansible/inventory).
+  # Role: Ansible finds the host by it (ansible/inventories/<env>).
   tags = { Name = "${var.name}-monitoring", Role = "monitoring" }
 }

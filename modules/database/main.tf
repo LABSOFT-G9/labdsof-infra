@@ -227,7 +227,7 @@ resource "aws_instance" "database" {
     }
   }
 
-  # Role: Ansible finds the host by it (ansible/inventory).
+  # Role: Ansible finds the host by it (ansible/inventories/<env>).
   tags = {
     Name       = "${var.name}-database"
     Role       = "database"
