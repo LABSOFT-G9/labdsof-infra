@@ -17,3 +17,8 @@ keyed_groups:
 compose:
   # SSH goes through Session Manager, which reaches a host by its instance ID.
   ansible_host: instance_id
+  # This environment's values (quoted: compose takes Jinja expressions).
+  # Addresses fixed in environments/dev/main.tf (vpc_cidr 10.10.0.0/16).
+  bmc_environment: "'dev'"
+  monitoring_ip: "'10.10.1.20'"
+  app_database_host: "'10.10.1.30'"

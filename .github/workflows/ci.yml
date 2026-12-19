@@ -2,10 +2,15 @@ name: CI
 
 # One workflow. Nothing changes AWS without a person approving it.
 #
-#   pull request:            lint -> plan dev, plan prod (Dependabot: lint only)
-#   main (after merge):      lint -> plan dev, plan prod -> apply dev -> apply prod
-#                            each apply waits for approval (Review deployments
+#   pull request:            lint -> plan prod (Dependabot: lint only)
+#   main (after merge):      lint -> plan prod -> apply prod
+#                            the apply waits for approval (Review deployments
 #                            on the run), and only runs if its plan has changes
+#
+# Only prod runs in AWS. The account's 8 vCPU quota fits one environment, and
+# the application's dev checks (smoke test, ZAP) run inside its own CI
+# instead of on dev hosts. environments/dev is kept, unapplied, for the
+# button: apply dev only after prod is stopped or destroyed.
 #   Run workflow (button):   lint -> plan <environment> -> apply or destroy it,
 #                            after approval (Actions -> CI -> Run workflow, on
 #                            main; choose the environment and the action). For
@@ -125,8 +130,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Button: the chosen environment; otherwise both.
-        env: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.environment) || '["dev","prod"]') }}
+        # Button: the chosen environment; otherwise prod (see the header).
+        env: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.environment) || '["prod"]') }}
     defaults:
       run:
         working-directory: environments/${{ matrix.env }}

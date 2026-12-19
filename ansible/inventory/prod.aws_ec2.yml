@@ -1,0 +1,24 @@
+---
+# prod hosts, found by their EC2 tags (Terraform sets Project, Environment and
+# Role). Groups are named after the Role tag: edge, app, monitoring, database.
+plugin: amazon.aws.aws_ec2
+regions:
+  - eu-north-1
+filters:
+  tag:Project: bmc
+  tag:Environment: prod
+  instance-state-name: running
+hostnames:
+  - tag:Name
+keyed_groups:
+  - key: tags.Role
+    prefix: ""
+    separator: ""
+compose:
+  # SSH goes through Session Manager, which reaches a host by its instance ID.
+  ansible_host: instance_id
+  # This environment's values (quoted: compose takes Jinja expressions).
+  # Addresses fixed in environments/prod/main.tf (vpc_cidr 10.20.0.0/16).
+  bmc_environment: "'prod'"
+  monitoring_ip: "'10.20.1.20'"
+  app_database_host: "'10.20.1.30'"
