@@ -7,7 +7,7 @@
 #   packer init ami/database
 #   packer build -var version=1.0.0 ami/database
 #
-# Where it builds: a temporary instance in dev's private subnet (dev must be
+# Where it builds: a temporary instance in prod's private subnet (prod must be
 # applied), reached through SSM Session Manager. No public IP, no open port;
 # it reaches the internet through the edge host's NAT. Needs, where Packer
 # runs: AWS credentials, Ansible and the Session Manager plugin for the AWS CLI
@@ -64,7 +64,7 @@ source "amazon-ebs" "database" {
   ami_name      = "bmc-database-${var.version}"
   ssh_username  = "ubuntu"
 
-  # Inside dev's private subnet, reached through Session Manager: Packer's SSH
+  # Inside prod's private subnet, reached through Session Manager: Packer's SSH
   # runs through an SSM tunnel, so the instance needs no public IP and no
   # inbound rule (the temporary security group allows nothing real).
   subnet_filter {

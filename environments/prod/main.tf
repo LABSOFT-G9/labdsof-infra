@@ -1,5 +1,5 @@
-# The same internal modules for every environment; only the values in
-# terraform.tfvars differ (see README "Environments").
+# prod, the only environment in AWS (README "Environments"): it calls the
+# internal modules with the values in terraform.tfvars.
 #
 # Network (README "Network"): the edge host is the only host in the public
 # subnet; every other host is in the private subnet and reaches the internet
@@ -8,7 +8,7 @@
 data "aws_caller_identity" "current" {}
 
 locals {
-  name = "bmc-${var.environment}"
+  name = var.name_prefix
   # Created by bootstrap/; every workload role must carry it.
   workload_boundary_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/bmc-workload-boundary"
   # Fixed addresses in the private subnet (10.x.1.0/24), known before the

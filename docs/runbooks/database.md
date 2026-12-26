@@ -1,6 +1,6 @@
 # Database host runbook
 
-Applies to `dev` and `prod`; replace `<env>` and `<account>`. Commands assume admin AWS credentials and region `eu-north-1`.
+For `prod`: `<env>` is `prod`; replace `<account>`. The bucket names still say `dev` (README "Environments"). Commands assume admin AWS credentials and region `eu-north-1`.
 
 ## Secrets
 
@@ -38,23 +38,22 @@ sudo docker compose -f /opt/bmc/compose.yaml ps
 ## Build a new AMI version
 
 1. Change what is needed (`ansible/roles/…`, for example a new image digest in `ansible/roles/database/files/compose.yaml`), through a PR.
-2. Build (dev must be applied; prerequisites in README "Building the database image"): `packer init ami/database && packer build -var version=<new> ami/database`.
-3. **dev** picks the newest build on its next `terraform apply` (the instance is replaced, the data volume is kept).
-4. **prod**: change `database_ami_version` in `environments/prod/terraform.tfvars` in a PR, review the plan, apply.
+2. Build (prod must be applied; prerequisites in README "Building the database image"): `packer init ami/database && packer build -var version=<new> ami/database`.
+3. prod picks the newest build on its next `terraform apply` (the instance is replaced, the data volume is kept): take a manual backup first. To hold a version, set `database_ami_version` in `environments/prod/terraform.tfvars` instead of `"*"`.
 
 ## Backups
 
-- Nightly at 02:00 UTC (`bmc-backup.timer`), to `s3://bmc-<env>-backups-<account>/mysql/<env>/<timestamp>.sql.gz`.
+- Nightly at 02:00 UTC (`bmc-backup.timer`), to `s3://bmc-dev-backups-<account>/mysql/<env>/<timestamp>.sql.gz`.
 - Manual backup: `sudo systemctl start bmc-backup.service`, then `journalctl -u bmc-backup.service`.
-- Retention: 7 days in dev, 30 in prod (lifecycle rule). Object Lock is off in both while they are short-lived (README "Environments").
+- Retention: 30 days (lifecycle rule). Object Lock is off (README "Environments").
 - The host can only write new backups; listing, reading and restoring need admin credentials.
 
 ## Restore (exercise at least once, NFR-09)
 
-1. Choose a backup: `aws s3 ls s3://bmc-<env>-backups-<account>/mysql/<env>/`.
+1. Choose a backup: `aws s3 ls s3://bmc-dev-backups-<account>/mysql/<env>/` (backups from before the switch are in `mysql/dev/`).
 2. Copy it to the host, or stream it through a session:
    ```
-   aws s3 cp s3://bmc-<env>-backups-<account>/mysql/<env>/<file>.sql.gz - | gunzip \
+   aws s3 cp s3://bmc-dev-backups-<account>/mysql/<env>/<file>.sql.gz - | gunzip \
      | sudo docker exec -i -e MYSQL_PWD="$(sudo cat /run/bmc/root_password)" bmc-mysql mysql -uroot
    ```
    (On the host, the restore needs read access to the backup, which the host role does not have: run the `aws s3 cp` with admin credentials, or copy the file first.)

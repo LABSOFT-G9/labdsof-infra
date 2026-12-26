@@ -19,58 +19,57 @@ modules/                 internal modules, no environment-specific values
   storage/               S3 buckets: attachments and backups (private, encrypted, versioned, lifecycle)
   database/              EC2 database host from the AMI, encrypted data volume, IAM role, security group
 environments/
-  dev/                   calls the modules with dev values (terraform.tfvars)
-  prod/                  the same modules with prod values
+  prod/                  calls the modules with prod values (terraform.tfvars)
 bootstrap/               one-time: the S3 bucket for Terraform state, the CI user and the bmc-admin role
-ami/database/            Packer template: builds the database image in dev's private subnet, configured by Ansible
+ami/database/            Packer template: builds the database image in prod's private subnet, configured by Ansible
 ansible/                 Ansible: database-image.yml (image build), site.yml (running hosts over Session Manager); roles base, docker, docker_logs, database, app, monitoring, alloy
 docs/architecture.md     diagrams of the infrastructure and its flows
 docs/diagrams/           the diagram images and the script that draws them
 docs/runbooks/           operating procedures
 ```
 
-Each environment has its own state file (`<env>/terraform.tfstate` in the state bucket) and its own resources, all named `bmc-<env>-…`. A module change reaches both environments; a value change in one `terraform.tfvars` affects only that environment.
-
 ## Environments
 
-**Only prod runs in AWS.** The account's quota is 8 vCPUs, and one environment's four hosts (2 vCPUs each) use all of it, so dev and prod cannot run at the same time. The application's dev checks (build, tests, smoke test, ZAP) run inside its own CI on a throwaway stack instead of on dev hosts. `environments/dev` stays in the repository, unapplied: the CI plans and applies only prod on a merge, and dev can still be brought back with the button (apply dev) after prod is stopped or destroyed.
+**Only prod runs in AWS**, and it is the former dev environment turned into prod in place: the same hosts, network, buckets and data. The application's dev checks (the whole stack, sign-in, ZAP) run on a runner in its own CI and are discarded afterwards. The account's 8 vCPU quota fits one environment (four hosts of 2 vCPUs), so a second one cannot run next to it.
 
-| Setting | prod | dev (kept, not applied) |
-|---|---|---|
-| VPC | `10.20.0.0/16` | `10.10.0.0/16` |
-| Hosts | edge `t3.micro`, app `m7i-flex.large`, monitoring `t3.small`, database `t3.small` | the same |
-| Images | same Amazon Linux AMI as dev; newest `bmc-database` build (`"*"`) | the same |
-| Fixed addresses | app `10.20.1.10`, monitoring `10.20.1.20`, database `10.20.1.30` | `10.10.1.10`, `.20`, `.30` |
-| Public name | `bmc-g9.duckdns.org` | the same name (only one runs at a time) |
-| Synthetic test accounts | never | yes (`app_secrets_dev_only`) |
-| Backup retention | 30 days | 7 days |
-| Teardown | one step (`destroy`), after approval | one step (`destroy`) |
+Two names still say `dev`, on purpose:
 
-In both, MySQL (3306) is reachable only from the application host's security group (MySQL metrics are read on the host by the Alloy agent), and no SSH port is open; administration goes through SSM Session Manager.
+- the resource names (`bmc-dev-…`, `name_prefix` in `terraform.tfvars`): renaming would recreate the buckets, roles and security groups. What tells the environment is the tag `Environment=prod`;
+- the state file, `dev/terraform.tfstate`: with another key, Terraform would plan a second set of hosts.
 
-prod is short-lived, created to show a promotion and destroyed after the showcase. That is why it has no termination protection or Object Lock, and its buckets can be deleted while not empty. For a long-lived prod, set `deletion_protection = true`, `force_destroy_buckets = false` and `backup_lock_days` above 0 in `environments/prod/terraform.tfvars` (the lock needs a new backups bucket).
+| Setting | prod |
+|---|---|
+| VPC | `10.10.0.0/16` |
+| Hosts | edge `t3.micro`, app `m7i-flex.large`, monitoring `t3.small`, database `t3.small` (2 GiB: MySQL and the Alloy agent do not fit in 1 GiB) |
+| Images | pinned Amazon Linux AMI; newest `bmc-database` build (`"*"`) |
+| Fixed addresses | app `10.10.1.10`, monitoring `10.10.1.20`, database `10.10.1.30` |
+| Public name | `bmc-g9.duckdns.org` |
+| Secrets | Parameter Store, `/bmc/prod/…` |
+| Backup retention | 30 days |
+| Teardown | one step (`destroy`), after approval |
 
-### Switching from dev to prod (once)
+MySQL (3306) is reachable only from the application host's security group (MySQL metrics are read on the host by the Alloy agent), and no SSH port is open; administration goes through SSM Session Manager.
 
-Order matters: prod's hosts do not launch while dev's run (vCPU quota).
+prod has no termination protection or Object Lock, and its buckets can be deleted while not empty, so that it can be removed after the showcase. For a long-lived prod, set `deletion_protection = true`, `force_destroy_buckets = false` and `backup_lock_days` above 0 in `environments/prod/terraform.tfvars` (the lock needs a new backups bucket).
 
-1. **Destroy dev**: Actions → CI → Run workflow on `main`, environment `dev`, action `destroy`; approve.
-2. **Prod secrets** in Parameter Store, before the first apply (copy dev's values or make new ones):
-   - `/bmc/prod/database/*`, as for dev ([Database host](#database-host));
-   - `/bmc/prod/app/secrets/<name>` for every name in `app_secrets_common` (not the synthetic ones);
-   - `/bmc/prod/app/duckdns_token` (the same DuckDNS token as dev);
-   - `/bmc/prod/monitoring/grafana_admin_password`.
-3. **Prod deploy user**: apply `bootstrap/` locally (it creates `bmc-deploy-prod`), then store its key in the application repository's `production` environment ([Application deploy](#application-deploy)).
-4. **Merge** the change; the run plans prod and waits for approval; approve.
-5. **Configure the hosts**: `ansible-playbook -i inventory/prod.aws_ec2.yml site.yml`.
-6. **First release**: in the application repository, set `DEPLOY_ENABLED=true` and `AWS_REGION=eu-north-1` on `production`, then push a `v*` tag.
+### Turning dev into prod (once)
 
-## Network (shown for dev; prod is the same with 10.20 in place of 10.10)
+In this order. The site is down while the database host is replaced (step 5).
 
-Prod gets the same layout once dev is settled. Software on the hosts is added case by case.
+1. **Application first**: merge the application repository's change that moves the dev checks into its CI. Otherwise its next merge looks for a dev host that no longer exists.
+2. **Start dev and back it up**: Actions → CI → Run workflow, `dev`, `start` (before merging here: afterwards the button only knows `prod`). Then run a manual backup on the database host ([runbook](docs/runbooks/database.md#backups)) and check that the file is in the bucket.
+3. **Copy the secrets**: `bootstrap/copy-secrets-to-prod.sh` lists them, `--apply` copies `/bmc/dev/*` to `/bmc/prod/*` with the same values, without the synthetic accounts' two. The database host does not start MySQL without them.
+4. **Prod deploy user**: apply `bootstrap/` locally (it creates `bmc-deploy-prod`), then store its key in the application repository's `production` environment ([Application deploy](#application-deploy)).
+5. **Merge here** and read the plan before approving. Expected: tags and policies change in place, and **only** `module.database[0].aws_instance.database` and its volume attachment are replaced (its user data names the environment). Do **not** approve if the plan replaces or destroys `aws_ebs_volume.data`, a bucket, the VPC or another host.
+6. **Configure the hosts**: `ansible-playbook -i inventory/prod.aws_ec2.yml site.yml`.
+7. **Test accounts**: the databases still hold the synthetic accounts and buildings, whose accounts share one password. Turning the seed off does not remove them: delete or disable the `synthetic.*` accounts in Keycloak before giving anyone the address.
+8. **First release**: in the application repository's `production` environment set `DEPLOY_ENABLED=true`, `AWS_REGION=eu-north-1` and `APP_URL=https://bmc-g9.duckdns.org`, then push a `v*` tag.
+9. **Clean up later**, once prod has worked for a while: the parameters under `/bmc/dev/`, and the IAM user `bmc-deploy-dev` with its key (it matches no host any more).
+
+## Network
 
 ```
-dev VPC 10.10.0.0/16, one availability zone (eu-north-1a)
+prod VPC 10.10.0.0/16, one availability zone (eu-north-1a)
 ├─ Public subnet  10.10.0.0/24  route 0.0.0.0/0 -> internet gateway
 │    └─ Edge host  t3.micro, public IP (changes on stop/start). NAT for the private subnet;
 │                  forwards TCP 80/443 to the application host
@@ -94,7 +93,7 @@ S3 gateway endpoint on both route tables (free)
 
 ## Configuring the hosts (Ansible)
 
-`ansible/site.yml` configures the running hosts of an environment (inventory `inventory/prod.aws_ec2.yml`, or `dev.aws_ec2.yml`; each sets `bmc_environment` and the fixed addresses): Docker and Compose on the application and monitoring hosts, `/opt/bmc-app` for the application's Compose file, Prometheus and Grafana on the monitoring host, and the Alloy agent on every host (host metrics, container metrics where Docker runs, MySQL metrics on the database host). Hosts are found by their `Role` tag.
+`ansible/site.yml` configures the running hosts of an environment (inventory `inventory/prod.aws_ec2.yml`, which sets `bmc_environment` and the fixed addresses): Docker and Compose on the application and monitoring hosts, `/opt/bmc-app` for the application's Compose file, Prometheus and Grafana on the monitoring host, and the Alloy agent on every host (host metrics, container metrics where Docker runs, MySQL metrics on the database host). Hosts are found by their `Role` tag.
 
 **How Ansible reaches the hosts: SSH tunnelled through Session Manager.** No port is open and no key stays on the hosts: `ansible/ssm-ssh-proxy.sh` pushes your public key to the host with EC2 Instance Connect (valid 60 seconds, enough to log in), then opens a Session Manager tunnel to its SSH port. Access is decided by your AWS login.
 
@@ -123,35 +122,35 @@ aws ssm start-session --target <monitoring instance id> \
   --parameters portNumber=3000,localPortNumber=3000
 ```
 
-Then open <http://localhost:3000>, user `admin`, password in Parameter Store `/bmc/dev/monitoring/grafana_admin_password` (`aws ssm get-parameter --with-decryption …`, on your own machine). Prometheus (metrics) and Loki (logs) are already its data sources; metrics carry the labels `host`, `role` and `environment`. Both keep 7 days.
+Then open <http://localhost:3000>, user `admin`, password in Parameter Store `/bmc/prod/monitoring/grafana_admin_password` (`aws ssm get-parameter --with-decryption …`, on your own machine). Prometheus (metrics) and Loki (logs) are already its data sources; metrics carry the labels `host`, `role` and `environment`. Both keep 7 days.
 
 Logs in Explore → Loki, for example `{host="bmc-dev-app", container="bmc-issue-1"}`, `{role="database"} |= "error"`, `{unit="bmc-database.service"}`. Labels: `host`, `role`, `environment`, `job` (`journal` or `docker`), `unit` (systemd unit), `container`. On the hosts themselves Docker keeps at most 3 × 10 MB of log per container (`docker_logs` role); the system journal keeps its default size.
 
 ## Application deploy
 
-The application repository deploys to dev from its own pipeline (`deploy.yml`), with no SSH and no inbound access:
+The application repository deploys to prod from its own pipeline (`prod.yml` on a `v*` tag, which calls `deploy.yml`), with no SSH and no inbound access:
 
 ```
-deploy job (LABSOFT-G9/LABDSOF_G9A, environment dev)
-  1. signs in as the IAM user bmc-deploy-dev (bootstrap/deploy-access.tf)
-  2. finds the dev application host (tags Environment=dev, Role=app) and the edge host's public IP (APP_URL)
+deploy job (LABSOFT-G9/LABDSOF_G9A, environment production)
+  1. signs in as the IAM user bmc-deploy-prod (bootstrap/deploy-access.tf)
+  2. finds the prod application host (tags Environment=prod, Role=app) and the edge host's public IP (APP_URL)
   3. SSM Run Command on the application host:
        writes compose.yaml to /opt/bmc-app
        bmc-app-deploy <tag>   (ansible/roles/app)
-  4. smoke check and ZAP against http://<edge IP>
+  4. smoke check against APP_URL
 ```
 
-`bmc-app-deploy <tag>` reads the service database users' passwords from Parameter Store (`/bmc/dev/database/users/*`) into `/run/bmc-app/deploy.env` (memory only, root only) as `<NAME>_DB_PASSWORD`, with `BMC_TAG`, `BMC_PUBLIC_HOST`, `DB_HOST` and `DB_PORT`, then runs `docker compose pull` and `up -d`. The images are public in GHCR, so no registry login is needed.
+`bmc-app-deploy <tag>` reads the service database users' passwords from Parameter Store (`/bmc/prod/database/users/*`) into `/run/bmc-app/deploy.env` (memory only, root only) as `<NAME>_DB_PASSWORD`, with `BMC_TAG`, `BMC_PUBLIC_HOST`, `DB_HOST` and `DB_PORT`, then runs `docker compose pull` and `up -d`. The images are public in GHCR, so no registry login is needed.
 
 ### Public name (DuckDNS)
 
-dev is reached as **`bmc-g9.duckdns.org`** (`app_public_host` in `ansible/roles/app/defaults/main.yml`): Keycloak's hostname and token issuer and the TLS certificate need a name that does not change, while the edge host's public IP changes on every start. On the application host, `bmc-duckdns-update.timer` runs `bmc-duckdns-update` a minute after boot and every 5 minutes: it reads the DuckDNS token from `/bmc/dev/app/duckdns_token` and calls DuckDNS's update with an empty `ip=`. The request leaves through the edge host's NAT, so DuckDNS records the edge host's public IP, and the edge host still holds no secrets. After a `start`, the name follows the new IP within about 6 minutes (plus DuckDNS's 60 s TTL).
+prod is reached as **`bmc-g9.duckdns.org`** (`app_public_host` in `ansible/roles/app/defaults/main.yml`): Keycloak's hostname and token issuer and the TLS certificate need a name that does not change, while the edge host's public IP changes on every start. On the application host, `bmc-duckdns-update.timer` runs `bmc-duckdns-update` a minute after boot and every 5 minutes: it reads the DuckDNS token from `/bmc/prod/app/duckdns_token` and calls DuckDNS's update with an empty `ip=`. The request leaves through the edge host's NAT, so DuckDNS records the edge host's public IP, and the edge host still holds no secrets. After a `start`, the name follows the new IP within about 6 minutes (plus DuckDNS's 60 s TTL).
 
 The token belongs to the DuckDNS account that owns the name; it is stored by hand, never in Git:
 
 ```bash
 read -rs DUCKDNS_TOKEN   # paste the token from duckdns.org, then Enter
-aws ssm put-parameter --type SecureString --name /bmc/dev/app/duckdns_token --value "$DUCKDNS_TOKEN" --query Version
+aws ssm put-parameter --type SecureString --name /bmc/prod/app/duckdns_token --value "$DUCKDNS_TOKEN" --query Version
 unset DUCKDNS_TOKEN
 ```
 
@@ -159,25 +158,16 @@ Check on the host (SSM session): `systemctl list-timers bmc-duckdns-update.timer
 
 ### Application secrets
 
-Secrets the application's `compose.yaml` needs besides the database passwords (Keycloak's admin password and client secrets, EN-02-04) live in Parameter Store under `/bmc/<env>/app/secrets/<name>`. `bmc-app-deploy` reads the names listed in `app_secrets` (`ansible/roles/app/defaults/main.yml`) and writes each one into `deploy.env` as `<NAME>` (`keycloak_admin_password` → `KEYCLOAK_ADMIN_PASSWORD`), single-quoted so Compose takes it literally. Names are lower case; the variables the script already writes (`bmc_tag`, `bmc_public_host`, `db_host`, `*_db_password` …) are refused, and so is a value with a single quote or a line break. A listed name whose parameter does not exist stops the deploy. Dev lists the five that Keycloak and the edge sign-in need (EN-02-04): `keycloak_admin_password`, `bmc_edge_client_secret`, `oidc_plugin_secret` (exactly 32 characters), `bmc_seed_synthetic` (`true`: synthetic test accounts and buildings) and `bmc_synthetic_user_password` (12 characters or more). The last two are in `app_secrets_dev_only` and reach dev only, never prod. It also lists RabbitMQ's passwords (EN-02-02), each 16 to 128 characters of `A-Z a-z 0-9 . _ ~ + / = -`: `rabbitmq_admin_password` and one per service's broker user, `issue_broker_password`, `dispatch_broker_password`, `notification_broker_password` and `ai_triage_broker_password`. Keycloak reads its passwords and the client secret only on its first start, so changing them later needs an empty `keycloak` database. To add one:
+Secrets the application's `compose.yaml` needs besides the database passwords (Keycloak's admin password and client secrets, EN-02-04) live in Parameter Store under `/bmc/<env>/app/secrets/<name>`. `bmc-app-deploy` reads the names listed in `app_secrets` (`ansible/roles/app/defaults/main.yml`) and writes each one into `deploy.env` as `<NAME>` (`keycloak_admin_password` → `KEYCLOAK_ADMIN_PASSWORD`), single-quoted so Compose takes it literally. Names are lower case; the variables the script already writes (`bmc_tag`, `bmc_public_host`, `db_host`, `*_db_password` …) are refused, and so is a value with a single quote or a line break. A listed name whose parameter does not exist stops the deploy. It lists the three that Keycloak and the edge sign-in need (EN-02-04): `keycloak_admin_password`, `bmc_edge_client_secret` and `oidc_plugin_secret` (exactly 32 characters). The synthetic test accounts' two (`bmc_seed_synthetic`, `bmc_synthetic_user_password`) must never be listed. It also lists RabbitMQ's passwords (EN-02-02), each 16 to 128 characters of `A-Z a-z 0-9 . _ ~ + / = -`: `rabbitmq_admin_password` and one per service's broker user, `issue_broker_password`, `dispatch_broker_password`, `notification_broker_password` and `ai_triage_broker_password`. Keycloak reads its passwords and the client secret only on its first start, so changing them later needs an empty `keycloak` database. To add one:
 
 ```bash
-aws ssm put-parameter --type SecureString --name /bmc/dev/app/secrets/keycloak_admin_password \
+aws ssm put-parameter --type SecureString --name /bmc/prod/app/secrets/keycloak_admin_password \
   --value "$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)" --query Version
 ```
 
 then add its name to `app_secrets` in a PR and run Ansible before the deploy that needs it. The application host already may read `/bmc/<env>/app/*`: no IAM change.
 
-`bmc-deploy-dev` can only run `AWS-RunShellScript` on instances tagged `Environment=dev` and `Role=app`, read its command results and list instances. Its access key is created by hand and stored only in the application repository's `dev` environment, never printed:
-
-```
-aws iam create-access-key --user-name bmc-deploy-dev --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text \
-  | { read -r id secret
-      gh secret set AWS_ACCESS_KEY_ID     --repo LABSOFT-G9/LABDSOF_G9A --env dev --body "$id"
-      gh secret set AWS_SECRET_ACCESS_KEY --repo LABSOFT-G9/LABDSOF_G9A --env dev --body "$secret"; }
-```
-
-`bmc-deploy-prod` is the same, limited to `Environment=prod`, and its key goes only into the `production` environment (which needs an approval and accepts only `v*` tags):
+`bmc-deploy-prod` can only run `AWS-RunShellScript` on instances tagged `Environment=prod` and `Role=app`, read its command results and list instances. Its access key is created by hand and stored only in the application repository's `production` environment (which needs an approval and accepts only `v*` tags), never printed:
 
 ```
 aws iam create-access-key --user-name bmc-deploy-prod --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text \
@@ -188,9 +178,9 @@ aws iam create-access-key --user-name bmc-deploy-prod --query 'AccessKey.[Access
 
 ## Lifecycle: create, test, destroy
 
-1. **Create**: merge to `main`. The run plans prod, and if its plan has changes it waits for approval: open the run, read the plan in its summary, **Review deployments** → approve. To apply without a new merge, use the button: Actions → CI → Run workflow on `main`, environment, action `apply`.
+1. **Create**: merge to `main`. The run plans prod, and if its plan has changes it waits for approval: open the run, read the plan in its summary, **Review deployments** → approve. To apply without a new merge, use the button: Actions → CI → Run workflow on `main`, `prod`, action `apply`.
 2. **Test**: runbook checks (Session Manager, MySQL up, a manual backup lands in S3, a restore).
-2b. **Pause**: the button with action `stop` stops every instance of the environment: no instance hours are billed, the disks (and MySQL data) and buckets stay. `start` brings it back in a minute or two, the edge host first. The edge host's public IP changes on every start; `bmc-g9.duckdns.org` follows it (see [Public name](#public-name-duckdns)). While stopped, dev costs only its disks (about USD 6.70 a month).
+2b. **Pause**: the button with action `stop` stops every instance of the environment: no instance hours are billed, the disks (and MySQL data) and buckets stay. `start` brings it back in a minute or two, the edge host first. The edge host's public IP changes on every start; `bmc-g9.duckdns.org` follows it (see [Public name](#public-name-duckdns)). While stopped, it costs only its disks (about USD 6.70 a month).
 3. **Destroy**: the button with action `destroy`. It shows the destroy plan in the summary and removes everything in that environment, including the attachments and backups buckets. `prod` waits for approval.
 4. **Clean up what Terraform does not own** (costs cents, but adds up):
    - old AMIs: deregister them and delete their snapshots (EC2 → AMIs, EC2 → Snapshots);
@@ -208,7 +198,7 @@ ami/database (Packer) + ansible/ (Ansible)  ->  AMI bmc-database-<version>  ->  
 - The **AMI** contains Ubuntu 24.04 LTS, hardening, Docker, the MySQL 8.4 image pinned by digest and already pulled, the bootstrap and backup scripts and their systemd units. It contains no configuration and no secret.
 - **Terraform** starts the instance from the AMI and passes the configuration (environment, bucket, parameter path, data volume) through user data.
 - At boot the host mounts the **data volume** (formatted only when empty), reads the **secrets from SSM Parameter Store** (`/bmc/<env>/database/*`) into memory (`/run/bmc`), and starts MySQL and the exporter.
-- **Backups**: a nightly `mysqldump` of all databases, compressed, to `s3://bmc-<env>-backups-<account>/mysql/<env>/`. The host can only add objects there; the bucket's lifecycle rule rotates them.
+- **Backups**: a nightly `mysqldump` of all databases, compressed, to `s3://bmc-dev-backups-<account>/mysql/<env>/`. The host can only add objects there; the bucket's lifecycle rule rotates them.
 - **Patching** means building a new AMI version and replacing the instance; the data volume is kept.
 
 Details and procedures: [docs/runbooks/database.md](docs/runbooks/database.md).
@@ -235,7 +225,7 @@ Details and procedures: [docs/runbooks/database.md](docs/runbooks/database.md).
 
 ### Building the database image
 
-Packer starts a temporary instance in **dev's private subnet** (dev must be applied first: network and edge host), reaches it through SSM Session Manager (no public IP, no open port) and lets Ansible configure it. Where you run it you need AWS credentials (`aws login`), Packer ≥ 1.11, `ansible-core` 2.21 (Python 3.12) and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI.
+Packer starts a temporary instance in **prod's private subnet** (prod must be applied first: network and edge host), reaches it through SSM Session Manager (no public IP, no open port) and lets Ansible configure it. Where you run it you need AWS credentials (`aws login`), Packer ≥ 1.11, `ansible-core` 2.21 (Python 3.12) and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI.
 
 ```
 packer init ami/database
@@ -251,8 +241,7 @@ One bucket, `bmc-terraform-state-<account-id>`, one folder per configuration:
 | Folder | Configuration | Read and write |
 |---|---|---|
 | `bootstrap/` | `bootstrap/` | admins, by hand |
-| `dev/` | `environments/dev` | CI (`bmc-admin`) |
-| `prod/` | `environments/prod` | CI (`bmc-admin`) |
+| `dev/` | `environments/prod` (the former dev, see [Environments](#environments)) | CI (`bmc-admin`) |
 
 Versioned, encrypted, no public access, locked with S3 lock files (no DynamoDB), protected from `terraform destroy`.
 
@@ -262,17 +251,17 @@ Terraform ≥ 1.10, AWS provider 6.x, Packer ≥ 1.11. CI uses Terraform 1.17.2 
 
 | Trigger | Lint | Plan | Apply |
 |---|---|---|---|
-| Pull request (any branch into `main`) | ✓ | dev and prod | – |
-| **Merge to `main`** | ✓ | dev and prod | each environment **with changes**, after **approval**: dev first, prod only after dev succeeded |
+| Pull request (any branch into `main`) | ✓ | prod | – |
+| **Merge to `main`** | ✓ | prod | prod, if its plan **has changes**, after **approval** |
 | **Run workflow** button on `main` (environment, action) | ✓ | the chosen environment (a destroy plan for `destroy`) | apply or destroy it, if the plan has changes, after **approval** |
 | **Run workflow** button, action `stop` / `start` | ✓ | – | stops or starts the environment's instances, after **approval** (start: edge host first) |
 
 Everything is in one workflow, `.github/workflows/ci.yml`. Nothing changes in AWS without an approval: the apply job waits in the run with **Review deployments**, and the plan it will apply is in the run's summary. An environment whose plan has no changes gets no apply job and asks for nothing. The button is for destroying, or for applying without a new merge.
 
-- **Lint** (no AWS access): `terraform fmt`, `terraform validate` and TFLint for `environments/dev`, `environments/prod` and `bootstrap`; `packer fmt` and `packer validate`; `ansible-lint` (26.11.0, with ansible-core 2.21.6); ShellCheck.
+- **Lint** (no AWS access): `terraform fmt`, `terraform validate` and TFLint for `environments/prod` and `bootstrap`; `packer fmt` and `packer validate`; `ansible-lint` (26.11.0, with ansible-core 2.21.6); ShellCheck.
 - **Plan** (job `plan`, one per environment, role `bmc-admin`): the plan is shown in the job summary and saved as an artifact for one day.
-- **Changes** (job `changes`, on `main`): lists the environments whose plan has changes, dev before prod.
-- **Apply** (job `apply`, one per listed environment, in the GitHub environment of the same name, role `bmc-admin`): waits for a required reviewer, then applies exactly the plan saved earlier in the same run; if the state changed in between, Terraform refuses and nothing changes. prod runs only after dev succeeded.
+- **Changes** (job `changes`, on `main`): lists the environments whose plan has changes.
+- **Apply** (job `apply`, one per listed environment, in the GitHub environment of the same name, role `bmc-admin`): waits for a required reviewer, then applies exactly the plan saved earlier in the same run; if the state changed in between, Terraform refuses and nothing changes.
 - Pull requests from forks stop after lint (GitHub gives them no secrets). So do Dependabot's: its runs get only Dependabot secrets, and the AWS key is deliberately not one. The merge to `main` then plans the bump, and nothing is applied without approval.
 - `ci-required` (lint and the plans) is the single check to require on `main`.
 - The bootstrap configuration is never applied by CI.
@@ -288,7 +277,6 @@ Values come from the outputs of `bootstrap/`. Only the two `AWS_*_KEY*` entries 
 | Repository variable | `AWS_REGION` | `eu-north-1` |
 | Repository variable | `TF_STATE_BUCKET` | `bmc-terraform-state-<account-id>` |
 | Repository variable | `AWS_ROLE_ARN` | output `admin_role_arn` (`bmc-admin`) |
-| Environment `dev` | deployment branches | `main` only |
 | Environment `prod` | deployment branches | `main` only |
 | Environment `prod` | required reviewers | team `maintainers`, prevent self-review |
 | Ruleset `main-review` | required status check | `ci-required` |

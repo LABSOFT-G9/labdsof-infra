@@ -24,10 +24,10 @@ app_public_host: "{{ app_duckdns_domain }}.duckdns.org"
 # (keycloak_admin_password -> KEYCLOAK_ADMIN_PASSWORD). Create the parameter
 # before adding its name here, or the deploy stops.
 #
-# Every environment gets app_secrets_common; dev also gets
-# app_secrets_dev_only, the synthetic test accounts (shared password), which
-# must never reach production.
-app_secrets_common:
+# Never list bmc_seed_synthetic or bmc_synthetic_user_password here: they
+# create the synthetic test accounts (shared password), which only the
+# application's local and CI stacks may have.
+app_secrets:
   - keycloak_admin_password # Keycloak's bootstrap administrator
   - bmc_edge_client_secret # Keycloak client `bmc-edge` (Traefik's OIDC plugin)
   - oidc_plugin_secret # session-cookie key, exactly 32 characters
@@ -36,7 +36,3 @@ app_secrets_common:
   - dispatch_broker_password # broker user `dispatch`
   - notification_broker_password # broker user `notification`
   - ai_triage_broker_password # broker user `ai-triage`
-app_secrets_dev_only:
-  - bmc_seed_synthetic # "true": synthetic accounts and buildings
-  - bmc_synthetic_user_password # synthetic accounts' password, 12+ characters
-app_secrets: "{{ app_secrets_common + (app_secrets_dev_only if bmc_environment == 'dev' else []) }}"

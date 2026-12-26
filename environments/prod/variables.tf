@@ -1,5 +1,11 @@
 variable "environment" {
-  type = string
+  description = "Environment tag of every resource, and the Parameter Store folder: /bmc/<environment>/."
+  type        = string
+}
+
+variable "name_prefix" {
+  description = "Prefix of the resource names. Changing it recreates the buckets (losing what is in them), the IAM roles and the security groups."
+  type        = string
 }
 
 variable "region" {

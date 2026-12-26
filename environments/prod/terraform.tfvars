@@ -1,17 +1,20 @@
-# prod: a short-lived showcase of promotion, built from the same modules and
-# images as dev. It differs from dev only where the difference shows
-# something (its own network range, longer backup retention). Like dev it can
-# be destroyed in one step: no termination protection, no Object Lock, buckets
-# deletable when not empty. For a long-lived prod, set deletion_protection =
-# true, force_destroy_buckets = false and backup_lock_days > 0 (the lock needs
-# a new backups bucket).
-# Same AWS Free plan limits as dev: only free-tier eligible instance types.
-environment        = "prod"
+# prod: the only environment in AWS. It is the former dev environment, turned
+# into prod in place (README "Environments"): same hosts, network, buckets and
+# data. It can still be destroyed in one step after an approval: no termination
+# protection, no Object Lock, buckets deletable when not empty. For a long-lived
+# prod, set deletion_protection = true, force_destroy_buckets = false and
+# backup_lock_days > 0 (the lock needs a new backups bucket).
+# The account is on the AWS Free plan: only free-tier eligible instance types
+# launch (eu-north-1: t3.micro, t3.small, c7i-flex.large, m7i-flex.large,
+# t4g.micro, t4g.small). Check with:
+#   aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true
+environment = "prod"
+# Not "bmc-prod": renaming would recreate the buckets, roles and groups.
+name_prefix        = "bmc-dev"
 region             = "eu-north-1"
 availability_zone  = "eu-north-1a"
-vpc_cidr           = "10.20.0.0/16"
+vpc_cidr           = "10.10.0.0/16"
 edge_instance_type = "t3.micro"
-# Same images as dev.
 # al2023-ami-2023.12.20261120.0-kernel-6.18-x86_64 (Amazon, built 2026-11-20)
 edge_ami_id       = "ami-083dedce92603a2ad"
 app_enabled       = true
