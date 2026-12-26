@@ -36,3 +36,8 @@ app_secrets:
   - dispatch_broker_password # broker user `dispatch`
   - notification_broker_password # broker user `notification`
   - ai_triage_broker_password # broker user `ai-triage`
+  # AI triage with Gemini: report text goes to Google. Without these three the
+  # worker classifies with its own rules only.
+  - bmc_gemini_api_key
+  - bmc_gemini_model
+  - bmc_gemini_free_tier_verified # "true" only after checking the model and quota
