@@ -11,7 +11,9 @@ terraform {
   # State bucket from bootstrap/. Its name contains the account ID, so it is
   # passed at init: terraform init -backend-config="bucket=<state bucket>"
   backend "s3" {
-    key          = "prod/terraform.tfstate"
+    # prod is the former dev environment (README "Environments"), so it goes on
+    # with dev's state. Another key would plan a second set of hosts.
+    key          = "dev/terraform.tfstate"
     region       = "eu-north-1"
     encrypt      = true
     use_lockfile = true

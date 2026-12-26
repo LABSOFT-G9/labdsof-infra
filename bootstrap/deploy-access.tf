@@ -1,4 +1,6 @@
-# How the application repository (LABSOFT-G9/LABDSOF_G9A) deploys to dev.
+# How the application repository (LABSOFT-G9/LABDSOF_G9A) deploys to dev
+# and prod. One IAM user per environment, each limited to that environment's
+# application host; described below for dev, prod is the same with prod.
 #
 # Its deploy job signs in as the IAM user bmc-deploy-dev (access key stored
 # only as secrets of that repository's `dev` environment, created by hand,
@@ -57,4 +59,55 @@ resource "aws_iam_user_policy" "deploy_dev" {
 output "deploy_dev_user" {
   description = "Create its access key by hand and store it in the application repository's dev environment (README \"Application deploy\")."
   value       = aws_iam_user.deploy_dev.name
+}
+
+# prod: the release workflow (prod.yml) deploys from the application
+# repository's `production` environment, which needs an approval and only
+# accepts v* tags. Keep the key only there.
+resource "aws_iam_user" "deploy_prod" {
+  name = "bmc-deploy-prod"
+}
+
+data "aws_iam_policy_document" "deploy_prod" {
+  statement {
+    sid       = "RunCommandOnProdAppHost"
+    actions   = ["ssm:SendCommand"]
+    resources = ["arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:instance/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ssm:resourceTag/Environment"
+      values   = ["prod"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "ssm:resourceTag/Role"
+      values   = ["app"]
+    }
+  }
+  statement {
+    sid       = "OnlyTheShellScriptDocument"
+    actions   = ["ssm:SendCommand"]
+    resources = ["arn:aws:ssm:${var.region}::document/AWS-RunShellScript"]
+  }
+  statement {
+    sid       = "ReadCommandResults"
+    actions   = ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations", "ssm:ListCommands"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "FindHosts"
+    actions   = ["ec2:DescribeInstances"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_user_policy" "deploy_prod" {
+  name   = "deploy-prod"
+  user   = aws_iam_user.deploy_prod.name
+  policy = data.aws_iam_policy_document.deploy_prod.json
+}
+
+output "deploy_prod_user" {
+  description = "Create its access key by hand and store it in the application repository's production environment (README \"Application deploy\")."
+  value       = aws_iam_user.deploy_prod.name
 }
