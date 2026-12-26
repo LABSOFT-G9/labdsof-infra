@@ -54,10 +54,15 @@ if [ "$apply" = false ]; then
   echo "${#todo[@]} to copy. Run again with --apply."
   exit 0
 fi
+# Through a file only this user can read, in memory (/dev/shm) where there is
+# one: a value on the command line would show up in the process list.
+umask 077
+dir=$(mktemp -d -p "$([ -d /dev/shm ] && echo /dev/shm || echo "${TMPDIR:-/tmp}")")
+trap 'rm -rf "$dir"' EXIT
 for name in "${todo[@]}"; do
-  # On stdin, so that no value shows up in the process list.
   jq --arg n "$name" --arg new "$TO${name#"$FROM"}" \
-    '.Parameters[] | select(.Name == $n) | {Name: $new, Type, Value}' <<<"$source" \
-    | aws ssm put-parameter --region "$REGION" --cli-input-json file:///dev/stdin --query Version --output text >/dev/null
+    '.Parameters[] | select(.Name == $n) | {Name: $new, Type, Value}' <<<"$source" >"$dir/parameter.json"
+  aws ssm put-parameter --region "$REGION" --cli-input-json "file://$dir/parameter.json" \
+    --query Version --output text >/dev/null
 done
 echo "Copied ${#todo[@]}."
